@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>XAI Explorer — Interactive Visualization for Explainable AI</title>
+<link rel="stylesheet" href="css/style.css" />
+<script src="https://d3js.org/d3.v7.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <h1>XAI Explorer</h1>
+  <span class="subtitle">Scatter Projection + Decision Tree, bidirectionally linked (LOREsa-style local explanations)</span>
+  <span id="bb-accuracy" class="badge"></span>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <section class="panel">
+      <h2>1. Target Instance</h2>
+      <input id="instance-search" type="text" placeholder="Filter by id / purpose..." />
+      <div id="instance-list" class="instance-list"></div>
+    </section>
+
+    <section class="panel">
+      <h2>2. Explanation Parameters</h2>
+      <label>Neighborhood size
+        <input id="param-n-samples" type="range" min="50" max="1000" step="10" value="300" />
+        <span id="param-n-samples-val">300</span>
+      </label>
+      <label>Sampling strategy
+        <select id="param-sampling">
+          <option value="gaussian">Gaussian</option>
+          <option value="uniform">Uniform</option>
+        </select>
+      </label>
+      <label>Max tree depth
+        <input id="param-max-depth" type="range" min="1" max="8" step="1" value="4" />
+        <span id="param-max-depth-val">4</span>
+      </label>
+      <label>Projection
+        <select id="param-projection">
+          <option value="pca">PCA (fast)</option>
+          <option value="tsne">t-SNE (exploratory)</option>
+        </select>
+      </label>
+      <button id="btn-explain">Regenerate Explanation</button>
+    </section>
+
+    <section class="panel">
+      <h2>3. History</h2>
+      <div id="history-list" class="history-list"></div>
+    </section>
+  </aside>
+
+  <main class="views">
+    <section class="view-panel" id="spv-panel">
+      <div class="view-header">
+        <h2>Scatter Projection View</h2>
+        <div class="legend">
+          <span class="legend-item"><i class="dot good"></i> good</span>
+          <span class="legend-item"><i class="dot bad"></i> bad</span>
+          <span class="legend-item"><i class="dot target"></i> target instance</span>
+        </div>
+      </div>
+      <svg id="spv-svg"></svg>
+      <div id="spv-tooltip" class="tooltip hidden"></div>
+    </section>
+
+    <section class="view-panel" id="dtv-panel">
+      <div class="view-header">
+        <h2>Decision Tree View</h2>
+        <div class="tree-controls">
+          <select id="tree-layout">
+            <option value="vertical">Vertical (orthogonal)</option>
+            <option value="radial">Radial</option>
+            <option value="horizontal">Horizontal</option>
+          </select>
+          <button id="btn-export-rules">Export rules</button>
+        </div>
+      </div>
+      <svg id="dtv-svg"></svg>
+      <div id="dtv-tooltip" class="tooltip hidden"></div>
+    </section>
+  </main>
+</div>
+
+<footer class="statusbar">
+  <span id="status-fidelity"></span>
+  <span id="status-rule"></span>
+</footer>
+
+<script src="js/api.js"></script>
+<script src="js/scatter.js"></script>
+<script src="js/tree.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

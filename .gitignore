@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+backend/cache/
+backend/data/german_credit.csv
+.DS_Store
