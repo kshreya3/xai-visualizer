@@ -6,7 +6,7 @@ For a target instance:
      perturbation of numeric features, resampling of categorical features).
   2. Label the neighborhood with the black-box model.
   3. Fit a shallow decision tree surrogate on the neighborhood.
-  4. Project the neighborhood into 2D (PCA or t-SNE) for the scatter view.
+  4. Project the neighborhood into 2D (PCA, t-SNE or UMAP) for the scatter view.
   5. Serialize the surrogate tree into a JSON node-link structure, and for
      every neighborhood point record which tree node (leaf) it falls into
      and the full root->leaf path, so the frontend can do bidirectional
@@ -74,6 +74,13 @@ def project(X_encoded, method, perplexity=None):
         reducer = TSNE(n_components=2, perplexity=perplexity, random_state=42, init="pca")
         coords = reducer.fit_transform(X)
         return coords, perplexity
+    if method == "umap":
+        # imported lazily so the app still runs without umap-learn installed
+        import umap
+        n_neighbors = int(max(2, min(15, n - 1)))
+        reducer = umap.UMAP(n_components=2, n_neighbors=n_neighbors, min_dist=0.1, random_state=42)
+        coords = reducer.fit_transform(X)
+        return coords, None
     reducer = PCA(n_components=2, random_state=42)
     coords = reducer.fit_transform(X)
     return coords, None

@@ -87,7 +87,7 @@ def explain():
     max_depth = max(1, min(max_depth, MAX_TREE_DEPTH))
     if sampling not in ("gaussian", "uniform"):
         sampling = "gaussian"
-    if projection not in ("pca", "tsne"):
+    if projection not in ("pca", "tsne", "umap"):
         projection = "pca"
 
     if instance_id not in BUNDLE.df.index:
