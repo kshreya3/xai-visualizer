@@ -47,13 +47,15 @@
   let allInstances = await Api.instances();
   renderInstanceList(allInstances);
 
-  d3.select("#instance-search").on("input", function () {
-    const q = this.value.toLowerCase();
-    const filtered = allInstances.filter((d) =>
+  // keep the filter applied when the list is re-rendered after a selection
+  function currentFilteredList() {
+    const q = d3.select("#instance-search").property("value").toLowerCase();
+    if (!q) return allInstances;
+    return allInstances.filter((d) =>
       String(d.id).includes(q) || (d.summary.purpose || "").toLowerCase().includes(q)
     );
-    renderInstanceList(filtered);
-  });
+  }
+  d3.select("#instance-search").on("input", () => renderInstanceList(currentFilteredList()));
 
   function renderInstanceList(list) {
     const container = d3.select("#instance-list");
@@ -69,7 +71,7 @@
   async function selectInstance(id) {
     selectedInstanceId = id;
     seedInput.property("value", ""); // new instance: back to its default seed
-    renderInstanceList(allInstances);
+    renderInstanceList(currentFilteredList());
     await runExplain();
   }
 
@@ -207,7 +209,7 @@
 
   function updateStatus(result) {
     d3.select("#status-fidelity").text(
-      `surrogate fidelity: ${(result.fidelity * 100).toFixed(1)}% · nodes: ${result.n_nodes} · seed: ${result.seed} · target black-box pred: ${result.target_blackbox_pred}`
+      `instance #${currentParams.instance_id} · depth ${currentParams.max_depth} · surrogate fidelity: ${(result.fidelity * 100).toFixed(1)}% · nodes: ${result.n_nodes} · seed: ${result.seed} · target black-box pred: ${result.target_blackbox_pred}`
     );
     d3.select("#status-rule").text("rule: IF " + result.rule.conditions.join(" AND ") + " THEN " + result.rule.prediction);
   }
@@ -237,7 +239,7 @@
         selectedInstanceId = d.params.instance_id;
         showResult(d.params, d.result);
         renderHistory();
-        renderInstanceList(allInstances);
+        renderInstanceList(currentFilteredList());
       });
     merged.select(".history-label").text((d) => d.label);
     merged.select(".history-compare")
