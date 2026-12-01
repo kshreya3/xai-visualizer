@@ -4,17 +4,20 @@
 
   let selectedInstanceId = null;
   let currentResult = null;
+  let currentParams = null;
+  let perplexityTouched = false;
   const history = []; // {label, result, params}
 
   // --- bidirectional linking ---
   scatter.onSelectIndices = (indices) => {
     if (!currentResult) return;
-    if (!indices.length) { tree.clearHighlight(); return; }
+    if (!indices.length) { tree.clearHighlight(); scatter.clearHighlight(); return; }
     const nodeIds = new Set();
     indices.forEach((i) => {
       const pt = currentResult.points[i];
       if (pt) pt.path.forEach((n) => nodeIds.add(n));
     });
+    scatter.highlightIndices(new Set(indices));
     tree.highlightPath(nodeIds);
   };
 
@@ -65,6 +68,7 @@
 
   async function selectInstance(id) {
     selectedInstanceId = id;
+    seedInput.property("value", ""); // new instance: back to its default seed
     renderInstanceList(allInstances);
     await runExplain();
   }
@@ -76,86 +80,222 @@
 
   const maxDepthInput = d3.select("#param-max-depth");
   const maxDepthVal = d3.select("#param-max-depth-val");
+  maxDepthInput.attr("max", meta.max_tree_depth || 8);
   maxDepthInput.on("input", function () { maxDepthVal.text(this.value); });
 
-  d3.select("#btn-explain").on("click", runExplain);
-  d3.select("#tree-layout").on("change", function () { tree.setLayout(this.value); });
+  const projectionSelect = d3.select("#param-projection");
+  const perplexityInput = d3.select("#param-perplexity");
+  const perplexityVal = d3.select("#param-perplexity-val");
+  projectionSelect.on("change", function () {
+    d3.select("#perplexity-row").classed("hidden", this.value !== "tsne");
+  });
+  perplexityInput.on("input", function () {
+    perplexityTouched = true;
+    perplexityVal.text(this.value);
+  });
 
-  d3.select("#btn-export-rules").on("click", () => {
-    if (!currentResult) return;
+  const seedInput = d3.select("#param-seed");
+
+  d3.select("#btn-explain").on("click", () => runExplain());
+  d3.select("#btn-regenerate").on("click", () => {
+    // new neighborhood draw: same parameters, fresh random seed
+    seedInput.property("value", Math.floor(Math.random() * 2 ** 31));
+    runExplain();
+  });
+
+  // --- view controls ---
+  d3.select("#tree-layout").on("change", function () { tree.setLayout(this.value); });
+  d3.select("#tree-color").on("change", function () { tree.setColorMode(this.value); });
+  d3.select("#tree-labels").on("change", function () { tree.setShowLabels(this.checked); });
+  d3.select("#btn-expand-all").on("click", () => tree.expandAll());
+
+  d3.select("#spv-color").on("change", function () {
+    scatter.setColorMode(this.value);
+    renderScatterLegend();
+  });
+  d3.select("#spv-labels").on("change", function () { scatter.setShowLabels(this.checked); });
+
+  d3.select("#cb-palette").on("change", function () {
+    document.body.classList.toggle("cb-palette", this.checked);
+    scatter._restyle();
+    renderScatterLegend();
+    if (currentResult) tree.render(currentResult.tree, { keepCollapsed: true, keepHighlight: true, instant: true });
+  });
+
+  function exportBaseName(view) {
+    const p = currentParams || {};
+    return `${view}_instance${p.instance_id}_n${p.n_samples}_d${p.max_depth}_seed${p.seed}`;
+  }
+
+  function handleExport(selectEl, svgSelector, view) {
+    const choice = selectEl.value;
+    selectEl.value = "";
+    if (!choice || !currentResult) return;
+    if (choice === "rules") return exportRule();
+    const [fmt, theme] = choice.split("-");
+    const svgEl = document.querySelector(svgSelector);
+    const name = exportBaseName(view);
+    const title = `${view === "tree" ? "Surrogate decision tree" : "Neighborhood scatter projection"} for instance ${currentParams.instance_id}`;
+    if (fmt === "svg") Exporter.exportSvg(svgEl, `${name}.svg`, theme, title);
+    else Exporter.exportPng(svgEl, `${name}.png`, theme, 3, title);
+  }
+  d3.select("#tree-export").on("change", function () { handleExport(this, "#dtv-svg", "tree"); });
+  d3.select("#spv-export").on("change", function () { handleExport(this, "#spv-svg", "scatter"); });
+
+  function exportRule() {
     const text = "IF " + currentResult.rule.conditions.join(" AND ") +
       " THEN prediction = " + currentResult.rule.prediction;
-    const blob = new Blob([text], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `rule_instance_${selectedInstanceId}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-  });
+    Exporter._download(new Blob([text], { type: "text/plain" }), `rule_instance_${selectedInstanceId}.txt`);
+  }
+
+  function renderScatterLegend() {
+    const mode = d3.select("#spv-color").property("value");
+    const target = `<span class="legend-item"><i class="dot target"></i> target instance</span>`;
+    let html;
+    if (mode === "confidence") {
+      html = `<span class="legend-item"><span class="grad grad-conf"></span> black-box P(bad): 0 (confident good) to 1 (confident bad)</span>`;
+    } else if (mode === "deviation") {
+      html = `<span class="legend-item"><i class="dot agree"></i> surrogate agrees with black-box</span>
+              <span class="legend-item"><i class="dot deviation"></i> surrogate deviates</span>`;
+    } else {
+      html = `<span class="legend-item"><i class="dot good"></i> black-box: good</span>
+              <span class="legend-item"><i class="dot bad"></i> black-box: bad</span>`;
+    }
+    d3.select("#spv-legend").html(html + target);
+  }
+  renderScatterLegend();
 
   async function runExplain() {
     if (selectedInstanceId === null) return;
+    const projection = projectionSelect.property("value");
+    const seedRaw = seedInput.property("value").trim();
     const params = {
       instance_id: selectedInstanceId,
       n_samples: +nSamplesInput.property("value"),
       sampling: d3.select("#param-sampling").property("value"),
       max_depth: +maxDepthInput.property("value"),
-      projection: d3.select("#param-projection").property("value"),
+      projection,
+      seed: seedRaw === "" ? null : parseInt(seedRaw, 10),
+      perplexity: projection === "tsne" && perplexityTouched ? +perplexityInput.property("value") : null,
     };
-    d3.select("#btn-explain").text("Generating...").attr("disabled", true);
+    d3.selectAll("#btn-explain, #btn-regenerate").attr("disabled", true);
+    d3.select("#btn-explain").text("Generating...");
     try {
       const result = await Api.explain(params);
-      currentResult = result;
-      scatter.render(result.points);
-      tree.render(result.tree);
-      updateStatus(result);
-      pushHistory(params, result);
+      showResult(result.params, result);
+      pushHistory(result.params, result);
     } catch (e) {
       console.error(e);
       alert("Failed to generate explanation: " + e.message);
     } finally {
-      d3.select("#btn-explain").text("Regenerate Explanation").attr("disabled", null);
+      d3.select("#btn-explain").text("Apply Parameters");
+      d3.selectAll("#btn-explain, #btn-regenerate").attr("disabled", null);
+    }
+  }
+
+  function showResult(params, result) {
+    currentResult = result;
+    currentParams = params;
+    scatter.render(result.points);
+    tree.render(result.tree);
+    updateStatus(result);
+    seedInput.property("value", params.seed);
+    if (params.projection === "tsne" && params.perplexity != null) {
+      perplexityVal.text(perplexityTouched ? params.perplexity : `auto (${params.perplexity})`);
     }
   }
 
   function updateStatus(result) {
     d3.select("#status-fidelity").text(
-      `surrogate fidelity: ${(result.fidelity * 100).toFixed(1)}% · nodes: ${result.n_nodes} · target black-box pred: ${result.target_blackbox_pred}`
+      `surrogate fidelity: ${(result.fidelity * 100).toFixed(1)}% · nodes: ${result.n_nodes} · seed: ${result.seed} · target black-box pred: ${result.target_blackbox_pred}`
     );
     d3.select("#status-rule").text("rule: IF " + result.rule.conditions.join(" AND ") + " THEN " + result.rule.prediction);
   }
 
+  function historyLabel(p) {
+    const proj = p.projection === "tsne" ? `tsne(p=${p.perplexity})` : p.projection;
+    return `#${p.instance_id} · n=${p.n_samples} · ${p.sampling} · depth=${p.max_depth} · ${proj} · seed=${p.seed}`;
+  }
+
   function pushHistory(params, result) {
-    const label = `#${params.instance_id} · n=${params.n_samples} · ${params.sampling} · depth=${params.max_depth} · ${params.projection}`;
-    history.unshift({ label, params, result });
+    history.unshift({ label: historyLabel(params), params, result });
     if (history.length > 20) history.pop();
     renderHistory();
   }
 
   function renderHistory() {
     const container = d3.select("#history-list");
-    const rows = container.selectAll(".history-item").data(history, (d, i) => d.label + i);
+    const rows = container.selectAll(".history-item").data(history, (d) => d.result.seed + "|" + d.label + "|" + history.indexOf(d));
     rows.exit().remove();
     const entered = rows.enter().append("div").attr("class", "history-item");
-    entered.merge(rows)
-      .classed("active", (d) => d.result === currentResult)
-      .text((d) => d.label)
+    entered.append("span").attr("class", "history-label");
+    entered.append("button").attr("class", "history-compare").text("compare");
+    const merged = entered.merge(rows);
+    merged.order();
+    merged.classed("active", (d) => d.result === currentResult)
       .on("click", (event, d) => {
-        currentResult = d.result;
         selectedInstanceId = d.params.instance_id;
-        scatter.render(d.result.points);
-        tree.render(d.result.tree);
-        updateStatus(d.result);
+        showResult(d.params, d.result);
         renderHistory();
         renderInstanceList(allInstances);
       });
+    merged.select(".history-label").text((d) => d.label);
+    merged.select(".history-compare")
+      .style("visibility", (d) => (d.result === currentResult ? "hidden" : null))
+      .on("click", (event, d) => {
+        event.stopPropagation();
+        openCompare(d);
+      });
   }
+
+  // --- side-by-side history comparison ---
+  const cmpA = new TreeView("#cmp-svg-a", "#cmp-tooltip-a", { interactive: false });
+  const cmpB = new TreeView("#cmp-svg-b", "#cmp-tooltip-b", { interactive: false });
+
+  function featureSet(treeJson) {
+    const s = new Set();
+    const walk = (n) => { if (!n.is_leaf) s.add(n.base_feature || n.feature); (n.children || []).forEach(walk); };
+    walk(treeJson);
+    return s;
+  }
+
+  function metaHtml(tag, entry) {
+    const r = entry.result;
+    return `<b>${tag}</b> ${entry.label}<br/>
+      fidelity ${(r.fidelity * 100).toFixed(1)}% · ${r.n_nodes} nodes · target rule: IF ${r.rule.conditions.join(" AND ")} THEN ${r.rule.prediction}`;
+  }
+
+  function openCompare(prevEntry) {
+    const curEntry = { label: historyLabel(currentParams), result: currentResult };
+    d3.select("#compare-panel").classed("hidden", false);
+    d3.select("#compare-meta-a").html(metaHtml("Previous:", prevEntry));
+    d3.select("#compare-meta-b").html(metaHtml("Current:", curEntry));
+    const layout = d3.select("#tree-layout").property("value");
+    const color = d3.select("#tree-color").property("value");
+    [cmpA, cmpB].forEach((v) => { v.layout = layout; v.colorMode = color; });
+    cmpA.render(prevEntry.result.tree, { instant: true });
+    cmpB.render(currentResult.tree, { instant: true });
+
+    const fa = featureSet(prevEntry.result.tree), fb = featureSet(currentResult.tree);
+    const shared = [...fa].filter((f) => fb.has(f));
+    const onlyA = [...fa].filter((f) => !fb.has(f));
+    const onlyB = [...fb].filter((f) => !fa.has(f));
+    // order-independent: same set of conditions on the target's path
+    const condKey = (r) => [...r.conditions].sort().join("|");
+    const sameRule = condKey(prevEntry.result.rule) === condKey(currentResult.rule)
+      && prevEntry.result.rule.prediction === currentResult.rule.prediction;
+    d3.select("#compare-diff").html(
+      `split features in both: <b>${shared.join(", ") || "none"}</b><br/>
+       only previous: ${onlyA.join(", ") || "none"} · only current: ${onlyB.join(", ") || "none"}<br/>
+       target rule conditions: <b>${sameRule ? "identical" : "different"}</b> · same prediction: <b>${prevEntry.result.rule.prediction === currentResult.rule.prediction ? "yes" : "no"}</b>`
+    );
+  }
+  d3.select("#btn-compare-close").on("click", () => d3.select("#compare-panel").classed("hidden", true));
 
   window.addEventListener("resize", () => {
     if (currentResult) {
-      scatter.render(currentResult.points);
-      tree.render(currentResult.tree, { keepHighlight: true });
+      scatter.render(currentResult.points, { instant: true });
+      tree.render(currentResult.tree, { keepHighlight: true, keepCollapsed: true, instant: true });
     }
   });
 

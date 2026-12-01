@@ -58,21 +58,30 @@ def encode_like(df, feature_names):
     return enc
 
 
-def project(X_encoded, method):
+def default_perplexity(n):
+    return min(30, max(5, n // 4))
+
+
+def project(X_encoded, method, perplexity=None):
+    """Returns (coords, perplexity_used). perplexity_used is None for PCA."""
     X = X_encoded.values.astype(float)
     n = X.shape[0]
     if method == "tsne":
-        perplexity = min(30, max(5, n // 4))
+        if perplexity is None:
+            perplexity = default_perplexity(n)
+        # t-SNE requires perplexity < n_samples
+        perplexity = float(max(2, min(perplexity, n - 1)))
         reducer = TSNE(n_components=2, perplexity=perplexity, random_state=42, init="pca")
         coords = reducer.fit_transform(X)
-    else:
-        reducer = PCA(n_components=2, random_state=42)
-        coords = reducer.fit_transform(X)
-    return coords
+        return coords, perplexity
+    reducer = PCA(n_components=2, random_state=42)
+    coords = reducer.fit_transform(X)
+    return coords, None
 
 
 def _tree_to_json(tree, feature_names, sample_indices_per_node, class_names):
     t = tree.tree_
+    importances = tree.feature_importances_
 
     def node_depth_map():
         depth = {0: 0}
@@ -97,7 +106,11 @@ def _tree_to_json(tree, feature_names, sample_indices_per_node, class_names):
             "is_leaf": bool(is_leaf),
             "n_samples": n_node_samples,
             "prediction": class_names[pred_class],
-            "class_counts": {class_names[i]: int(v) for i, v in enumerate(value)},
+            # newer scikit-learn stores class fractions in tree_.value; convert to counts
+            "class_counts": {
+                class_names[i]: int(round(v * n_node_samples)) if value.sum() <= 1.0 + 1e-9 else int(v)
+                for i, v in enumerate(value)
+            },
             "sample_indices": sample_indices_per_node.get(node_id, []),
         }
         if is_leaf:
@@ -107,6 +120,18 @@ def _tree_to_json(tree, feature_names, sample_indices_per_node, class_names):
             thresh = float(t.threshold[node_id])
             node["feature"] = feat
             node["threshold"] = thresh
+            # Gini importance of the split feature in the surrogate (sums to 1)
+            node["feature_importance"] = float(importances[t.feature[node_id]])
+            # one-hot dummy columns are named "<categorical feature>_<level>"
+            # and split at 0.5: left branch = not that level, right = that level
+            base = next((c for c in CATEGORICAL_FEATURES if feat.startswith(c + "_")), None)
+            if base is not None:
+                node["split_kind"] = "categorical"
+                node["base_feature"] = base
+                node["category"] = feat[len(base) + 1:]
+            else:
+                node["split_kind"] = "numeric"
+                node["base_feature"] = feat
             node["condition_left"] = f"{feat} <= {thresh:.3g}"
             node["condition_right"] = f"{feat} > {thresh:.3g}"
             node["children"] = [
@@ -141,16 +166,28 @@ def extract_rule_for_instance(tree, feature_names, x_row_encoded, class_names):
     }
 
 
-def explain_instance(bundle, instance_row_index, n_samples, sampling, max_depth, projection):
+def default_seed(instance_row_index):
+    return 1234 + int(instance_row_index)
+
+
+def explain_instance(bundle, instance_row_index, n_samples, sampling, max_depth, projection,
+                     seed=None, perplexity=None):
+    """seed=None keeps the original deterministic per-instance seed
+    (1234 + instance id), so earlier results are reproduced exactly.
+    Passing an explicit seed draws a different neighborhood ("Regenerate")."""
     df = bundle.df
     feature_names = bundle.feature_names
     x0_raw = df.loc[instance_row_index, ALL_FEATURES].to_dict()
 
-    rng = np.random.default_rng(1234 + int(instance_row_index))
+    if seed is None:
+        seed = default_seed(instance_row_index)
+    rng = np.random.default_rng(int(seed))
     neighborhood_df = generate_neighborhood(x0_raw, bundle.feature_ranges, n_samples, sampling, rng)
     X_neigh = encode_like(neighborhood_df, feature_names)
 
     bb_pred = bundle.model.predict(X_neigh)
+    # probability of the "bad" class (column 1), used for confidence coloring
+    bb_proba_bad = bundle.model.predict_proba(X_neigh)[:, 1]
     class_names = ["good", "bad"]
 
     surrogate = DecisionTreeClassifier(max_depth=max_depth, random_state=42, min_samples_leaf=max(2, n_samples // 50))
@@ -158,7 +195,7 @@ def explain_instance(bundle, instance_row_index, n_samples, sampling, max_depth,
     surrogate_pred = surrogate.predict(X_neigh.values)
     fidelity = float(np.mean(surrogate_pred == bb_pred))
 
-    coords = project(X_neigh, projection)
+    coords, perplexity_used = project(X_neigh, projection, perplexity)
 
     decision_paths = surrogate.decision_path(X_neigh.values)
     leaf_ids = surrogate.apply(X_neigh.values)
@@ -181,6 +218,8 @@ def explain_instance(bundle, instance_row_index, n_samples, sampling, max_depth,
             "y": float(coords[i, 1]),
             "is_target": i == 0,
             "blackbox_pred": class_names[bb_pred[i]],
+            "blackbox_proba_bad": float(bb_proba_bad[i]),
+            "blackbox_confidence": float(max(bb_proba_bad[i], 1 - bb_proba_bad[i])),
             "surrogate_pred": class_names[surrogate_pred[i]],
             "leaf_id": int(leaf_ids[i]),
             "path": path_nodes,
@@ -198,6 +237,12 @@ def explain_instance(bundle, instance_row_index, n_samples, sampling, max_depth,
         "rule": rule,
         "fidelity": fidelity,
         "n_nodes": n_nodes,
+        "seed": int(seed),
+        "perplexity": perplexity_used,
+        "feature_importances": {
+            feature_names[j]: float(v)
+            for j, v in enumerate(surrogate.feature_importances_) if v > 0
+        },
         "target_blackbox_pred": class_names[bb_pred[0]],
         "target_raw_features": {
             feat: (float(x0_raw[feat]) if feat in NUMERIC_FEATURES else x0_raw[feat])

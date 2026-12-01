@@ -5,6 +5,9 @@ from flask import Flask, jsonify, request, send_from_directory
 from data import ALL_FEATURES, CATEGORICAL_FEATURES, NUMERIC_FEATURES, build_bundle
 from explainer import explain_instance
 
+MAX_TREE_DEPTH = 8  # matches the UI slider (1 to 8)
+DEFAULT_TREE_DEPTH = 5
+
 FRONTEND_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend")
 
 app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path="")
@@ -27,6 +30,8 @@ def meta():
         "blackbox_accuracy": BUNDLE.accuracy,
         "test_size": len(BUNDLE.X_test_idx),
         "class_names": ["good", "bad"],
+        "max_tree_depth": MAX_TREE_DEPTH,
+        "default_tree_depth": DEFAULT_TREE_DEPTH,
     })
 
 
@@ -69,11 +74,17 @@ def explain():
     instance_id = int(body.get("instance_id"))
     n_samples = int(body.get("n_samples", 300))
     sampling = body.get("sampling", "gaussian")
-    max_depth = int(body.get("max_depth", 5))
+    max_depth = int(body.get("max_depth", DEFAULT_TREE_DEPTH))
     projection = body.get("projection", "pca")
+    seed = body.get("seed")  # None -> deterministic per-instance default
+    seed = None if seed in (None, "") else int(seed)
+    perplexity = body.get("perplexity")
+    perplexity = None if perplexity in (None, "") else float(perplexity)
+    if perplexity is not None:
+        perplexity = max(5.0, min(perplexity, 50.0))
 
     n_samples = max(30, min(n_samples, 2000))
-    max_depth = max(1, min(max_depth, 10))
+    max_depth = max(1, min(max_depth, MAX_TREE_DEPTH))
     if sampling not in ("gaussian", "uniform"):
         sampling = "gaussian"
     if projection not in ("pca", "tsne"):
@@ -85,6 +96,7 @@ def explain():
     result = explain_instance(
         BUNDLE, instance_id, n_samples=n_samples, sampling=sampling,
         max_depth=max_depth, projection=projection,
+        seed=seed, perplexity=perplexity if projection == "tsne" else None,
     )
     result["params"] = {
         "instance_id": instance_id,
@@ -92,6 +104,8 @@ def explain():
         "sampling": sampling,
         "max_depth": max_depth,
         "projection": projection,
+        "seed": result["seed"],
+        "perplexity": result["perplexity"],
     }
     return jsonify(result)
 

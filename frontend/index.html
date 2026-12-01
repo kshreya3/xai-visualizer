@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>XAI Explorer — Interactive Visualization for Explainable AI</title>
+<title>XAI Explorer: Interactive Visualization for Explainable AI</title>
 <link rel="stylesheet" href="css/style.css" />
 <script src="https://d3js.org/d3.v7.min.js"></script>
 </head>
 <body>
 <header class="topbar">
   <h1>XAI Explorer</h1>
-  <span class="subtitle">Scatter Projection + Decision Tree, bidirectionally linked (LOREsa-style local explanations)</span>
+  <span class="subtitle">Scatter Projection + Decision Tree, bidirectionally linked (LORE-style local explanations)</span>
+  <label class="toggle topbar-toggle"><input id="cb-palette" type="checkbox" /> colorblind-safe palette</label>
   <span id="bb-accuracy" class="badge"></span>
 </header>
 
@@ -35,8 +36,8 @@
         </select>
       </label>
       <label>Max tree depth
-        <input id="param-max-depth" type="range" min="1" max="8" step="1" value="4" />
-        <span id="param-max-depth-val">4</span>
+        <input id="param-max-depth" type="range" min="1" max="8" step="1" value="5" />
+        <span id="param-max-depth-val">5</span>
       </label>
       <label>Projection
         <select id="param-projection">
@@ -44,11 +45,20 @@
           <option value="tsne">t-SNE (exploratory)</option>
         </select>
       </label>
-      <button id="btn-explain">Regenerate Explanation</button>
+      <label id="perplexity-row" class="hidden">t-SNE perplexity
+        <input id="param-perplexity" type="range" min="5" max="50" step="1" value="30" />
+        <span id="param-perplexity-val">auto</span>
+      </label>
+      <label>Random seed
+        <input id="param-seed" type="text" placeholder="default (per instance)" />
+      </label>
+      <button id="btn-explain">Apply Parameters</button>
+      <button id="btn-regenerate" class="secondary">Regenerate (new seed)</button>
     </section>
 
     <section class="panel">
       <h2>3. History</h2>
+      <div class="hint">Click an entry to restore it; "compare" shows it side by side with the current explanation.</div>
       <div id="history-list" class="history-list"></div>
     </section>
   </aside>
@@ -57,12 +67,23 @@
     <section class="view-panel" id="spv-panel">
       <div class="view-header">
         <h2>Scatter Projection View</h2>
-        <div class="legend">
-          <span class="legend-item"><i class="dot good"></i> good</span>
-          <span class="legend-item"><i class="dot bad"></i> bad</span>
-          <span class="legend-item"><i class="dot target"></i> target instance</span>
+        <div class="tree-controls">
+          <select id="spv-color" title="Point color">
+            <option value="class">Color: black-box class</option>
+            <option value="confidence">Color: model confidence</option>
+            <option value="deviation">Color: surrogate deviation</option>
+          </select>
+          <label class="toggle"><input id="spv-labels" type="checkbox" /> labels</label>
+          <select id="spv-export" title="Export scatter as image">
+            <option value="">Export image...</option>
+            <option value="png-light">PNG (light, print)</option>
+            <option value="svg-light">SVG (light, print)</option>
+            <option value="png-dark">PNG (dark, screen)</option>
+            <option value="svg-dark">SVG (dark, screen)</option>
+          </select>
         </div>
       </div>
+      <div id="spv-legend" class="legend view-legend"></div>
       <svg id="spv-svg"></svg>
       <div id="spv-tooltip" class="tooltip hidden"></div>
     </section>
@@ -76,11 +97,46 @@
             <option value="radial">Radial</option>
             <option value="horizontal">Horizontal</option>
           </select>
-          <button id="btn-export-rules">Export rules</button>
+          <select id="tree-color" title="Node color">
+            <option value="prediction">Color: prediction</option>
+            <option value="importance">Color: feature importance</option>
+            <option value="count">Color: instance count</option>
+          </select>
+          <label class="toggle"><input id="tree-labels" type="checkbox" checked /> labels</label>
+          <button id="btn-expand-all" title="Expand all collapsed nodes">Expand all</button>
+          <select id="tree-export" title="Export tree">
+            <option value="">Export...</option>
+            <option value="png-light">PNG (light, print)</option>
+            <option value="svg-light">SVG (light, print)</option>
+            <option value="png-dark">PNG (dark, screen)</option>
+            <option value="svg-dark">SVG (dark, screen)</option>
+            <option value="rules">Rule (.txt)</option>
+          </select>
         </div>
       </div>
+      <div class="legend view-legend tree-legend"></div>
       <svg id="dtv-svg"></svg>
       <div id="dtv-tooltip" class="tooltip hidden"></div>
+    </section>
+
+    <section id="compare-panel" class="compare-panel hidden">
+      <div class="view-header">
+        <h2>History comparison: previous vs current explanation</h2>
+        <div class="tree-controls">
+          <button id="btn-compare-close">Close</button>
+        </div>
+      </div>
+      <div class="compare-body">
+        <div class="compare-col">
+          <div class="compare-meta" id="compare-meta-a"></div>
+          <div class="compare-svg-wrap"><svg id="cmp-svg-a"></svg><div id="cmp-tooltip-a" class="tooltip hidden"></div></div>
+        </div>
+        <div class="compare-col">
+          <div class="compare-meta" id="compare-meta-b"></div>
+          <div class="compare-svg-wrap"><svg id="cmp-svg-b"></svg><div id="cmp-tooltip-b" class="tooltip hidden"></div></div>
+        </div>
+      </div>
+      <div class="compare-diff" id="compare-diff"></div>
     </section>
   </main>
 </div>
@@ -91,6 +147,7 @@
 </footer>
 
 <script src="js/api.js"></script>
+<script src="js/export.js"></script>
 <script src="js/scatter.js"></script>
 <script src="js/tree.js"></script>
 <script src="js/main.js"></script>
