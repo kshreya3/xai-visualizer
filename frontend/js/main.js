@@ -151,7 +151,7 @@
   d3.select("#spv-export").on("change", function () { handleExport(this, "#spv-svg", "scatter"); });
 
   function exportRule() {
-    const text = "IF " + currentResult.rule.conditions.join(" AND ") +
+    const text = "IF " + ruleConds(currentResult.rule).join(" AND ") +
       " THEN prediction = " + currentResult.rule.prediction;
     Exporter._download(new Blob([text], { type: "text/plain" }), `rule_instance_${selectedInstanceId}.txt`);
   }
@@ -213,11 +213,16 @@
     }
   }
 
+  // readable rule conditions ("foreign_worker = yes"); falls back to raw ones
+  function ruleConds(rule) {
+    return rule.conditions_readable || rule.conditions;
+  }
+
   function updateStatus(result) {
     d3.select("#status-fidelity").text(
       `instance #${currentParams.instance_id} · depth ${currentParams.max_depth} · surrogate fidelity: ${(result.fidelity * 100).toFixed(1)}% · nodes: ${result.n_nodes} · seed: ${result.seed} · target black-box pred: ${result.target_blackbox_pred}`
     );
-    d3.select("#status-rule").text("rule: IF " + result.rule.conditions.join(" AND ") + " THEN " + result.rule.prediction);
+    d3.select("#status-rule").text("rule: IF " + ruleConds(result.rule).join(" AND ") + " THEN " + result.rule.prediction);
   }
 
   function historyLabel(p) {
@@ -271,7 +276,7 @@
   function metaHtml(tag, entry) {
     const r = entry.result;
     return `<b>${tag}</b> ${entry.label}<br/>
-      fidelity ${(r.fidelity * 100).toFixed(1)}% · ${r.n_nodes} nodes · target rule: IF ${r.rule.conditions.join(" AND ")} THEN ${r.rule.prediction}`;
+      fidelity ${(r.fidelity * 100).toFixed(1)}% · ${r.n_nodes} nodes · target rule: IF ${ruleConds(r.rule).join(" AND ")} THEN ${r.rule.prediction}`;
   }
 
   function openCompare(prevEntry) {
@@ -290,7 +295,7 @@
     const onlyA = [...fa].filter((f) => !fb.has(f));
     const onlyB = [...fb].filter((f) => !fa.has(f));
     // order-independent: same set of conditions on the target's path
-    const condKey = (r) => [...r.conditions].sort().join("|");
+    const condKey = (r) => [...ruleConds(r)].sort().join("|");
     const sameRule = condKey(prevEntry.result.rule) === condKey(currentResult.rule)
       && prevEntry.result.rule.prediction === currentResult.rule.prediction;
     d3.select("#compare-diff").html(

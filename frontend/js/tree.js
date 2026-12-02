@@ -257,16 +257,17 @@ class TreeView {
     return Math.abs(v) >= 100 ? v.toFixed(0) : (+v.toPrecision(3)).toString();
   }
 
+  // node shows the split value; the branches carry the condition
   _splitText(d) {
-    if (d.split_kind === "categorical") return `= ${d.category} ?`;
-    return `≤ ${this._fmt(d.threshold)} ?`;
+    if (d.split_kind === "categorical") return `split on: ${d.category}`;
+    return `split at: ${this._fmt(d.threshold)}`;
   }
 
-  // left child = (value <= threshold). For a one-hot dummy that means "not this level".
+  // branch label = the condition that holds on that branch, e.g. "= yes" or "> 1.29"
   _branchLabel(parent, child) {
     const isLeft = parent.children && parent.children[0] && parent.children[0].id === child.id;
-    if (parent.split_kind === "categorical") return isLeft ? "no" : "yes";
-    return isLeft ? "yes" : "no";
+    if (parent.edge_left) return isLeft ? parent.edge_left : parent.edge_right;
+    return isLeft ? `≤ ${this._fmt(parent.threshold)}` : `> ${this._fmt(parent.threshold)}`;
   }
 
   _edgeLabelPos(l) {
@@ -317,7 +318,7 @@ class TreeView {
     } else if (this.colorMode === "count") {
       sel.html(`<span class="grad grad-count"></span> node size and color: instance count (low to high) &middot; leaf ring: predicted class`);
     } else {
-      sel.html(`<i class="dot good"></i> good leaf <i class="dot bad"></i> bad leaf &middot; click a node to link, &plusmn; or double click to collapse`);
+      sel.html(`<i class="dot good"></i> good leaf <i class="dot bad"></i> bad leaf &middot; branch labels give the condition on that branch &middot; click a node to link, &plusmn; or double click to collapse`);
     }
   }
 

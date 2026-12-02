@@ -86,7 +86,34 @@ def project(X_encoded, method, perplexity=None):
     return coords, None
 
 
-def _tree_to_json(tree, feature_names, sample_indices_per_node, class_names):
+def _split_feature(feat):
+    """One-hot dummy columns are named "<categorical feature>_<level>".
+    Returns (base_feature, level) or (feat, None) for numeric features."""
+    base = next((c for c in CATEGORICAL_FEATURES if feat.startswith(c + "_")), None)
+    if base is None:
+        return feat, None
+    return base, feat[len(base) + 1:]
+
+
+def branch_condition(feat, thresh, goes_left, levels_map):
+    """Readable condition for one branch of a split, as (operator_and_value, full_text).
+    Dummies split at 0.5: the left branch means "not this level". For a
+    two-level feature, "not yes" is written as the other level ("= no")."""
+    base, level = _split_feature(feat)
+    if level is None:
+        short = f"≤ {thresh:.3g}" if goes_left else f"> {thresh:.3g}"
+        return short, f"{feat} {'<=' if goes_left else '>'} {thresh:.3g}"
+    if not goes_left:
+        return f"= {level}", f"{base} = {level}"
+    levels = levels_map.get(base, [])
+    if len(levels) == 2 and level in levels:
+        other = levels[0] if levels[1] == level else levels[1]
+        return f"= {other}", f"{base} = {other}"
+    return f"≠ {level}", f"{base} != {level}"
+
+
+def _tree_to_json(tree, feature_names, sample_indices_per_node, class_names, levels_map=None):
+    levels_map = levels_map or {}
     t = tree.tree_
     importances = tree.feature_importances_
 
@@ -141,6 +168,9 @@ def _tree_to_json(tree, feature_names, sample_indices_per_node, class_names):
                 node["base_feature"] = feat
             node["condition_left"] = f"{feat} <= {thresh:.3g}"
             node["condition_right"] = f"{feat} > {thresh:.3g}"
+            # readable branch labels, e.g. "= yes" / "= no" or "≤ 1.29" / "> 1.29"
+            node["edge_left"] = branch_condition(feat, thresh, True, levels_map)[0]
+            node["edge_right"] = branch_condition(feat, thresh, False, levels_map)[0]
             node["children"] = [
                 build(t.children_left[node_id]),
                 build(t.children_right[node_id]),
@@ -150,10 +180,12 @@ def _tree_to_json(tree, feature_names, sample_indices_per_node, class_names):
     return build(0)
 
 
-def extract_rule_for_instance(tree, feature_names, x_row_encoded, class_names):
+def extract_rule_for_instance(tree, feature_names, x_row_encoded, class_names, levels_map=None):
+    levels_map = levels_map or {}
     t = tree.tree_
     node_id = 0
     conditions = []
+    readable = []
     while t.children_left[node_id] != -1:
         feat_idx = t.feature[node_id]
         feat = feature_names[feat_idx]
@@ -161,13 +193,16 @@ def extract_rule_for_instance(tree, feature_names, x_row_encoded, class_names):
         val = x_row_encoded[feat_idx]
         if val <= thresh:
             conditions.append(f"{feat} <= {thresh:.3g}")
+            readable.append(branch_condition(feat, thresh, True, levels_map)[1])
             node_id = t.children_left[node_id]
         else:
             conditions.append(f"{feat} > {thresh:.3g}")
+            readable.append(branch_condition(feat, thresh, False, levels_map)[1])
             node_id = t.children_right[node_id]
     pred_class = int(np.argmax(t.value[node_id][0]))
     return {
-        "conditions": conditions,
+        "conditions": conditions,  # raw form, unchanged (used by the stability analysis)
+        "conditions_readable": readable,
         "prediction": class_names[pred_class],
         "leaf_id": int(node_id),
     }
@@ -214,7 +249,8 @@ def explain_instance(bundle, instance_row_index, n_samples, sampling, max_depth,
         members = np.where(dp[:, node_id] == 1)[0].tolist()
         sample_indices_per_node[node_id] = members
 
-    tree_json = _tree_to_json(surrogate, feature_names, sample_indices_per_node, class_names)
+    levels_map = {f: bundle.feature_ranges[f]["levels"] for f in CATEGORICAL_FEATURES}
+    tree_json = _tree_to_json(surrogate, feature_names, sample_indices_per_node, class_names, levels_map)
 
     points = []
     for i in range(len(neighborhood_df)):
@@ -236,7 +272,7 @@ def explain_instance(bundle, instance_row_index, n_samples, sampling, max_depth,
             },
         })
 
-    rule = extract_rule_for_instance(surrogate, feature_names, X_neigh.iloc[0].values, class_names)
+    rule = extract_rule_for_instance(surrogate, feature_names, X_neigh.iloc[0].values, class_names, levels_map)
 
     return {
         "tree": tree_json,
