@@ -68,10 +68,16 @@
       .on("click", (event, d) => selectInstance(d.id));
   }
 
+  function renderProfile(id) {
+    const summary = allInstances.find((d) => d.id === id);
+    ProfileCard.render("#applicant-profile", id, summary).catch((e) => console.error(e));
+  }
+
   async function selectInstance(id) {
     selectedInstanceId = id;
     seedInput.property("value", ""); // new instance: back to its default seed
     renderInstanceList(currentFilteredList());
+    renderProfile(id);
     await runExplain();
   }
 
@@ -238,6 +244,7 @@
       .on("click", (event, d) => {
         selectedInstanceId = d.params.instance_id;
         showResult(d.params, d.result);
+        renderProfile(d.params.instance_id);
         renderHistory();
         renderInstanceList(currentFilteredList());
       });

@@ -320,3 +320,15 @@ body.print-theme .tree-node text.node-label { stroke: #ffffff; }
 .compare-svg-wrap { flex: 1; position: relative; min-height: 0; display: flex; }
 .compare-diff { font-size: 11px; color: var(--text-dim); padding: 8px 12px; border-top: 1px solid var(--border); }
 .compare-diff b { color: var(--text); }
+
+/* applicant profile card */
+.applicant-profile { font-size: 11px; }
+.profile-head { display: flex; flex-wrap: wrap; gap: 4px 10px; font-weight: 600; margin-bottom: 6px; color: var(--text); }
+.profile-head span { font-weight: 400; color: var(--text-dim); }
+.profile-head .pred-good { color: var(--good); }
+.profile-head .pred-bad { color: var(--bad); }
+.profile-table { width: 100%; border-collapse: collapse; }
+.profile-table th { text-align: left; font-weight: 400; color: var(--text-dim); padding: 2px 6px 2px 0; vertical-align: top; width: 45%; }
+.profile-table td { color: var(--text); padding: 2px 0; }
+.profile-table tr + tr th, .profile-table tr + tr td { border-top: 1px solid var(--border); }
+.profile-note, .profile-loading { margin-top: 6px; color: var(--text-dim); font-size: 10px; }
