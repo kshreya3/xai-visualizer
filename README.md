@@ -38,6 +38,7 @@ Then open http://localhost:5000
 backend/
   app.py          Flask routes (/api/meta, /api/instances, /api/explain)
   data.py         dataset loading + black-box (Random Forest) training
+  fetch_real_data.py  downloads the real UCI German Credit dataset
   explainer.py    LOREsa-style neighborhood sampling, surrogate tree, projection
   data/           german_credit.csv is generated here on first run
   cache/          trained-model cache (delete to force retraining)
@@ -50,12 +51,23 @@ frontend/
   js/main.js      wiring, bidirectional linking, history panel
 ```
 
-## Using a real dataset
+## Dataset
 
-By default a synthetic German-Credit-like dataset (1000 instances, 20
-features, matching the UCI Statlog schema) is generated so the app runs
-fully offline. To use the real
-[UCI German Credit dataset](https://archive.ics.uci.edu/ml/datasets/Statlog+(German+Credit+Data)),
-drop a CSV with the same 20 feature columns plus a `risk` column
-(`good`/`bad`) at `backend/data/german_credit.csv` and delete
-`backend/cache/bundle.pkl` before restarting.
+The accompanying paper reports results on the real
+[UCI German Credit dataset](https://archive.ics.uci.edu/ml/datasets/Statlog+(German+Credit+Data)).
+To use it, run the fetch helper once (needs internet access), delete the
+cached model if there is one, and start the app:
+
+```bash
+cd backend
+python fetch_real_data.py     # downloads and decodes the dataset to data/german_credit.csv
+rm -f cache/bundle.pkl        # forces retraining on the real data
+python app.py
+```
+
+With the bundled settings (Random Forest, 200 trees, max depth 8, seed 42,
+stratified 70/30 split), test accuracy on the real data is **75.0%**.
+
+Without this step, the app falls back to a synthetic dataset with the same
+schema (1000 instances, 20 features) so it can run fully offline. Accuracy
+and explanations on the synthetic data differ from those in the paper.
