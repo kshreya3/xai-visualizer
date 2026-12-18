@@ -2,6 +2,7 @@
 write it to data/german_credit.csv in the schema data.py expects.
 Run once, then delete cache/bundle.pkl and restart the app to retrain on it.
 """
+import os
 import urllib.request
 
 import pandas as pd
@@ -71,6 +72,7 @@ def main():
     df = df.drop(columns=["class"])
 
     out_path = "data/german_credit.csv"
+    os.makedirs("data", exist_ok=True)
     df.to_csv(out_path, index=False)
     print(f"wrote {len(df)} rows to {out_path}")
     print(df["risk"].value_counts())
